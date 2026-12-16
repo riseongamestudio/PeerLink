@@ -29,6 +29,14 @@ The caller must authorize each object, bind offsets to an immutable version,
 validate ranges, verify the assembled digest and commit atomically. A transport
 connection alone grants no filesystem access. This crate does not store files.
 
+When a dialer can start before the listener has published its address,
+use `connect_with_discovery()` instead of the single-attempt `connect()`.
+It returns the connection and the number of discovery retries. Only an
+Iroh `NoAddress` result before the handshake permits another lookup, after
+0.5, 1, 2, 4 and 8 seconds respectively. The entire operation shares one
+30-second deadline. Drop the future to cancel. This does not retry a
+failed handshake, reopen a stream, or replay an application request.
+
 ### Reproducing the direct probe
 
 Build both machines with `cargo build --locked --features probe --bin peerlink-probe`.
