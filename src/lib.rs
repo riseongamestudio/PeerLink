@@ -411,6 +411,58 @@ pub struct RemoteClient {
     config: RemoteConfig,
     connection: Mutex<Option<Connection>>,
 }
+/// Coarse path information only. A public-looking address does not prove
+/// that a route is independent of an overlay, VPN, NAT, or tunnel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Route {
+    Unknown,
+    Loopback,
+    PrivateIp,
+    SharedIp,
+    OtherIp,
+    Relay,
+}
+
+fn ip_route(ip: std::net::IpAddr) -> Route {
+    use std::net::IpAddr;
+    match ip.to_canonical() {
+        a if a.is_loopback() => Route::Loopback,
+        IpAddr::V4(v) if v.octets()[0] == 100 && (64..=127).contains(&v.octets()[1]) => {
+            Route::SharedIp
+        }
+        IpAddr::V4(v) if v.is_private() || v.is_link_local() => Route::PrivateIp,
+        IpAddr::V6(v) if v.is_unique_local() || v.is_unicast_link_local() => Route::PrivateIp,
+        _ => Route::OtherIp,
+    }
+}
+
+/// Snapshot of the selected application path. No peer address or identity leaves this API.
+pub fn selected_route(connection: &Connection) -> Route {
+    let paths = connection.paths();
+    let mut chosen = paths.iter().filter(|p| p.is_selected());
+    let Some(p) = chosen.next() else {
+        return Route::Unknown;
+    };
+    if chosen.next().is_some() {
+        return Route::Unknown;
+    }
+    if p.is_relay() {
+        return Route::Relay;
+    }
+    match p.remote_addr() {
+        iroh::TransportAddr::Ip(addr) => ip_route(addr.ip()),
+        _ => Route::Unknown,
+    }
+}
+
+/// Observations at the two boundaries of one successful RPC. A path can
+/// also change between the samples. Neither sample represents every packet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RouteObservation {
+    pub opened: Route,
+    pub received: Route,
+}
+
 impl RemoteClient {
     pub fn new(key: &PairKey, config: RemoteConfig) -> Result<Self> {
         let shared = key.0;
@@ -425,10 +477,13 @@ impl RemoteClient {
         })
     }
     pub fn request(&self, body: &Value) -> Result<Value> {
+        self.request_observed(body).map(|(value, _)| value)
+    }
+    pub fn request_observed(&self, body: &Value) -> Result<(Value, RouteObservation)> {
         let bytes = encode(body)?;
         blocking(self.exchange(bytes))
     }
-    async fn exchange(&self, bytes: Vec<u8>) -> Result<Value> {
+    async fn exchange(&self, bytes: Vec<u8>) -> Result<(Value, RouteObservation)> {
         let connection = {
             let mut cached = self.connection.lock().await;
             if cached.as_ref().is_some_and(|c| c.close_reason().is_some()) {
@@ -456,8 +511,13 @@ impl RemoteClient {
                 .open_bi()
                 .await
                 .map_err(|_| "Chưa gửi được yêu cầu")?;
+            let opened = selected_route(&connection);
             transmit(&mut send, &bytes).await?;
-            receive(&mut recv).await.map_err(|_| UNCERTAIN.to_string())
+            let value = receive(&mut recv)
+                .await
+                .map_err(|_| UNCERTAIN.to_string())?;
+            let received = selected_route(&connection);
+            Ok((value, RouteObservation { opened, received }))
         };
         tokio::time::timeout(IO_TIMEOUT, operation)
             .await
@@ -494,6 +554,10 @@ fn clients() -> &'static Clients {
 /// Explicit opt-in request using public community services. A single retained endpoint per key.
 /// No request replay, including after a stream/write/response error.
 pub fn request(key: &PairKey, body: &Value) -> Result<Value> {
+    request_observed(key, body).map(|(value, _)| value)
+}
+/// The same cached, single-send RPC with local route observations.
+pub fn request_observed(key: &PairKey, body: &Value) -> Result<(Value, RouteObservation)> {
     let shared = key.0;
     let bytes = encode(body)?;
     let cache_key = blake3::derive_key("PeerLink QUIC v1 local client cache", &shared);
@@ -579,6 +643,15 @@ mod tests {
     }
     #[test]
     fn actual_loopback_roundtrip_reuses_connection_and_closes() {
+        for (ip, expected) in [
+            ("100.63.255.255", Route::OtherIp),
+            ("100.64.0.0", Route::SharedIp),
+            ("::ffff:100.127.255.255", Route::SharedIp),
+            ("100.128.0.0", Route::OtherIp),
+            ("fd00::1", Route::PrivateIp),
+        ] {
+            assert_eq!(ip_route(ip.parse().unwrap()), expected);
+        }
         let count = Arc::new(AtomicUsize::new(0));
         let seen = count.clone();
         let host = RemoteHost::start_with_config(
@@ -749,7 +822,14 @@ mod tests {
         let mut rtt = Vec::new();
         for _ in 0..32 {
             let t = std::time::Instant::now();
-            client.request(&json!("ping")).unwrap();
+            let (_, route) = client.request_observed(&json!("ping")).unwrap();
+            let expected = if name == "direct_loopback" {
+                Route::Loopback
+            } else {
+                Route::Relay
+            };
+            assert_eq!(route.opened, expected);
+            assert_eq!(route.received, expected);
             rtt.push(t.elapsed().as_secs_f64() * 1000.0);
         }
         rtt.sort_by(f64::total_cmp);
