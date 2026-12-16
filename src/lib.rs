@@ -140,7 +140,18 @@ fn blocking<T>(future: impl Future<Output = Result<T>>) -> Result<T> {
     runtime()?.block_on(future)
 }
 
+pub mod stream;
+
 async fn endpoint(shared: &[u8; 32], role: Role, config: &RemoteConfig) -> Result<Endpoint> {
+    bind_protocol(shared, role, config, ALPN).await
+}
+
+async fn bind_protocol(
+    shared: &[u8; 32],
+    role: Role,
+    config: &RemoteConfig,
+    protocol: &[u8],
+) -> Result<Endpoint> {
     let builder = match config {
         RemoteConfig::Disabled => return Err("Kết nối từ xa chưa được bật".into()),
         RemoteConfig::Community => Endpoint::builder(presets::N0),
@@ -185,7 +196,7 @@ async fn endpoint(shared: &[u8; 32], role: Role, config: &RemoteConfig) -> Resul
     };
     builder
         .secret_key(identity(shared, role))
-        .alpns(vec![ALPN.to_vec()])
+        .alpns(vec![protocol.to_vec()])
         .bind()
         .await
         .map_err(|_| "Không mở được kết nối từ xa".into())

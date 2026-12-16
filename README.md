@@ -1,6 +1,6 @@
 # PeerLink transport
 
-Shared by Cockdex and ABook. Preview JSON RPC only. No media, SSH adapter, account backend or WAN guarantees yet. Each app owns its own pairing secrets.
+Shared by Cockdex and ABook. Preview JSON RPC and authenticated binary streams. No built-in media protocol, SSH adapter, account backend or WAN guarantees yet. Each app owns its own pairing secrets.
 
 An isolated native Rust transport crate using official **iroh 1.7.0**, pinned in
 Cargo.toml, with Rust MSRV **1.91**. Windows tests used stable 1.98.1. Importing
@@ -12,6 +12,42 @@ The API uses encrypted QUIC peer sessions. It creates no VPN, virtual interface,
 fixed listening port, account or global app identity. Each pairing has its own
 random shared secret and role-separated identities. Distinct apps/pairings may
 run concurrently. The application owns native protected storage and revocation.
+
+## Binary streams
+
+Use `stream::StreamEndpoint::listen` and `::dialer` with the same application
+namespace and pairing. In Direct mode the dialer supplies the listener socket
+in `desktop`. After `accept` or `connect`, the returned QUIC connection supports
+independent bidirectional and unidirectional streams. No RPC frame is sent.
+The stream protocol uses `peerlink/stream/1` and separate role identities derived
+from the app-scoped key with context `PeerLink stream v1 pairing`. Existing
+RPC identities, ALPN and framing are unchanged. Reject failed handshakes and
+continue accepting. Bound concurrency, idle time, frame sizes and retries in
+the caller. Close the endpoint and erase stored pairing material on revocation.
+
+The caller must authorize each object, bind offsets to an immutable version,
+validate ranges, verify the assembled digest and commit atomically. A transport
+connection alone grants no filesystem access. This crate does not store files.
+
+### Reproducing the direct probe
+
+Build both machines with `cargo build --locked --features probe --bin peerlink-probe`.
+Use a trusted controller to pipe the same fresh URL-safe unpadded base64 encoding
+of 32 random bytes followed by a newline to both processes on stdin. Never place
+the secret in argv or logs. Start `peerlink-probe LISTENER_IP:0`, read its
+printed port, then start `peerlink-probe DIALER_IP:0 LISTENER_IP:PORT`.
+Use concrete LAN addresses. Both processes must exit successfully and report
+`verified`. The probe uses synthetic data, disables relays and discovery, and
+checks that the selected path is IP. It times 32 one-byte echo exchanges and
+includes BLAKE3 verification and acknowledgement in transfer times. It disconnects
+after receiving 1 MiB of a 4 MiB fixture, reconnects, requests the remaining
+3 MiB and checks the complete digest in memory.
+
+One dev-profile Wi-Fi run (Ryzen 9 8945HX Windows dialer, Apple M4 macOS
+listener) measured median/p95 RTT 5.123/15.182 ms. Windows to Mac delivered
+7.947 and 10.297 MiB/s for 1 and 64 MiB. Mac to Windows delivered 14.864 and
+36.688 MiB/s respectively. These are single LAN observations under shared load.
+WAN performance, relay throughput and persistent resume require separate checks.
 
 ## Integration
 
