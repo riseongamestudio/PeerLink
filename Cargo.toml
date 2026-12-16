@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.91"
 publish = false
+license = "MIT"
+repository = "https://github.com/riseongamestudio/PeerLink"
+description = "App-scoped peer RPC over authenticated QUIC"
 
 [dependencies]
 iroh = { version = "=1.7.0", default-features = false, features = ["tls-ring"] }

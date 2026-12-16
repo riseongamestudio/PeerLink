@@ -188,3 +188,7 @@ Windows debug loopback, 2026-12-16, shared host load. Eight correctness tests pa
 Upstream API/version references: [Iroh 1.7.0](https://docs.rs/iroh/1.7.0/iroh/),
 [Endpoint presets](https://docs.rs/iroh/1.7.0/iroh/endpoint/presets/),
 [Android JNI context](https://docs.rs/iroh-dns/1.7.0/iroh_dns/fn.install_android_jni_context.html).
+
+## License
+
+[MIT](LICENSE). Dependencies retain their respective licenses.
