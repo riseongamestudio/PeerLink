@@ -225,6 +225,20 @@ Upstream API/version references: [Iroh 1.7.0](https://docs.rs/iroh/1.7.0/iroh/),
 [Endpoint presets](https://docs.rs/iroh/1.7.0/iroh/endpoint/presets/),
 [Android JNI context](https://docs.rs/iroh-dns/1.7.0/iroh_dns/fn.install_android_jni_context.html).
 
+## Observing a route
+
+Use `request_observed` in place of `request` to get the same response and
+a `RouteObservation` for a single RPC. Compare `opened` (before payload
+write) with `received` (after successful response decode). For raw QUIC
+streams call `selected_route(&connection)` at both boundaries. The snapshots
+contain no addresses or identifiers. An ambiguous selection is `Unknown`.
+
+`SharedIp` identifies IPv4 100.64.0.0/10, including IPv4-mapped IPv6.
+`PrivateIp` includes link-local and unique-local addresses. Neither class
+identifies the network operator. `OtherIp` is not proof of an independent
+WAN path. A VPN can carry direct IP traffic, and the route can change
+between snapshots. Never resend a request to obtain a missing sample.
+
 ## License
 
 [MIT](LICENSE). Dependencies retain their respective licenses.
