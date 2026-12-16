@@ -21,3 +21,11 @@ iroh-relay = { version = "=1.7.0", default-features = false, features = ["server
 [profile.dev]
 debug = 0
 incremental = false
+
+[features]
+probe = []
+
+[[bin]]
+name = "peerlink-probe"
+path = "src/bin/probe.rs"
+required-features = ["probe"]
