@@ -67,15 +67,42 @@ impl StreamEndpoint {
         self.check(conn)
     }
     pub async fn connect(&self) -> Result<Connection> {
+        self.dial(&[]).await.map(|(connection, _)| connection)
+    }
+
+    /// Allow a newly started peer time to publish its address. Only a missing
+    /// address is retried, before a handshake or any stream data. The second
+    /// value counts retries. All attempts share the normal connection deadline.
+    /// Dropping the future cancels the wait. No retry task is spawned.
+    pub async fn connect_with_discovery(&self) -> Result<(Connection, usize)> {
+        self.dial(&[500, 1000, 2000, 4000, 8000]).await
+    }
+
+    async fn dial(&self, delays_ms: &[u64]) -> Result<(Connection, usize)> {
+        use iroh::endpoint::{ConnectError, ConnectWithOptsError};
+        use tokio::time::{Duration, sleep};
         if self.listener {
             return Err("Not a dialer".into());
         }
         let addr = peer_address(self.expected, &self.config);
-        let conn = timeout(IO_TIMEOUT, self.endpoint.connect(addr, ALPN))
-            .await
-            .map_err(|_| "Connection timeout")?
-            .map_err(|_| "Connection failed")?;
-        self.check(conn)
+        timeout(IO_TIMEOUT, async {
+            let mut retries = 0;
+            loop {
+                match self.endpoint.connect(addr.clone(), ALPN).await {
+                    Ok(conn) => return self.check(conn).map(|conn| (conn, retries)),
+                    Err(ConnectError::Connect {
+                        source: ConnectWithOptsError::NoAddress { .. },
+                        ..
+                    }) if retries < delays_ms.len() => {
+                        sleep(Duration::from_millis(delays_ms[retries])).await;
+                        retries += 1;
+                    }
+                    Err(_) => return Err("Connection failed".into()),
+                }
+            }
+        })
+        .await
+        .map_err(|_| "Connection timeout")?
     }
     pub async fn network_change(&self) {
         self.endpoint.network_change().await;
@@ -118,9 +145,16 @@ mod tests {
         let (wrong, rejected) = tokio::join!(cb.endpoint.connect(target, ALPN), sa.accept());
         drop(wrong);
         assert_eq!(rejected.unwrap_err(), AUTH);
-        let (ac, asrv, bc, bsrv) =
-            tokio::join!(ca.connect(), sa.accept(), cb.connect(), sb.accept());
-        let (ac, asrv, bc, bsrv) = (ac.unwrap(), asrv.unwrap(), bc.unwrap(), bsrv.unwrap());
+        assert!(sa.connect_with_discovery().await.is_err());
+        let (ac, asrv, bc, bsrv) = tokio::join!(
+            ca.connect_with_discovery(),
+            sa.accept(),
+            cb.connect(),
+            sb.accept()
+        );
+        let (ac, retries) = ac.unwrap();
+        assert_eq!(retries, 0);
+        let (ac, asrv, bc, bsrv) = (ac, asrv.unwrap(), bc.unwrap(), bsrv.unwrap());
         assert_ne!(ac.remote_id(), bc.remote_id());
         assert_ne!(ac.remote_id(), identity(&a.0, Role::Desktop).public());
         sa.close().await;
