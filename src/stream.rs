@@ -1,7 +1,8 @@
 //! Opt-in binary sessions. The application owns framing, access checks, range
 //! validation and durable revocation. No requests are retried by this module.
 use super::{
-    AUTH, IO_TIMEOUT, PairKey, RemoteConfig, Result, Role, bind_protocol, identity, peer_address,
+    AUTH, IO_TIMEOUT, PairKey, RemoteConfig, Result, Role, bind_protocol_with_transport, identity,
+    peer_address,
 };
 use iroh::{Endpoint, EndpointId, endpoint::Connection};
 use std::net::SocketAddr;
@@ -20,12 +21,33 @@ pub struct StreamEndpoint {
 
 impl StreamEndpoint {
     pub async fn listen(key: &PairKey, config: RemoteConfig) -> Result<Self> {
-        Self::bind(key, config, true).await
+        Self::bind(key, config, true, None).await
     }
     pub async fn dialer(key: &PairKey, config: RemoteConfig) -> Result<Self> {
-        Self::bind(key, config, false).await
+        Self::bind(key, config, false, None).await
     }
-    async fn bind(key: &PairKey, config: RemoteConfig, listener: bool) -> Result<Self> {
+    /// Explicit transport tuning for this endpoint only; RPC and default stream endpoints
+    /// retain iroh defaults. Authentication, ALPN and path policy are unchanged.
+    pub async fn listen_with_transport(
+        key: &PairKey,
+        config: RemoteConfig,
+        transport: iroh::endpoint::QuicTransportConfig,
+    ) -> Result<Self> {
+        Self::bind(key, config, true, Some(transport)).await
+    }
+    pub async fn dialer_with_transport(
+        key: &PairKey,
+        config: RemoteConfig,
+        transport: iroh::endpoint::QuicTransportConfig,
+    ) -> Result<Self> {
+        Self::bind(key, config, false, Some(transport)).await
+    }
+    async fn bind(
+        key: &PairKey,
+        config: RemoteConfig,
+        listener: bool,
+        transport: Option<iroh::endpoint::QuicTransportConfig>,
+    ) -> Result<Self> {
         let material = blake3::derive_key("PeerLink stream v1 pairing", &key.0);
         let (local, remote) = if listener {
             (Role::Desktop, Role::Phone)
@@ -35,7 +57,8 @@ impl StreamEndpoint {
         if !listener && matches!(config, RemoteConfig::Direct { desktop: None, .. }) {
             return Err("Direct dialer requires a peer address".into());
         }
-        let endpoint = bind_protocol(&material, local, &config, ALPN).await?;
+        let endpoint =
+            bind_protocol_with_transport(&material, local, &config, ALPN, transport).await?;
         Ok(Self {
             endpoint,
             expected: identity(&material, remote).public(),
@@ -122,6 +145,63 @@ mod tests {
             bind: "127.0.0.1:0".parse().unwrap(),
             desktop,
         }
+    }
+    #[tokio::test]
+    async fn tuned_stream_endpoint_preserves_auth_and_default_rpc_is_unchanged() {
+        let key = PairKey::new(
+            "org.example.transport-test",
+            &URL_SAFE_NO_PAD.encode([91; 32]),
+        )
+        .unwrap();
+        let tuned = || {
+            iroh::endpoint::QuicTransportConfig::builder()
+                .send_window(131072)
+                .keep_alive_interval(std::time::Duration::from_secs(3))
+                .build()
+        };
+        let server = StreamEndpoint::listen_with_transport(&key, local(None), tuned())
+            .await
+            .unwrap();
+        let client = StreamEndpoint::dialer_with_transport(
+            &key,
+            local(Some(server.bound_sockets()[0])),
+            tuned(),
+        )
+        .await
+        .unwrap();
+        let (client_conn, server_conn) = tokio::join!(client.connect(), server.accept());
+        let (client_conn, server_conn) = (client_conn.unwrap(), server_conn.unwrap());
+        assert_eq!(client_conn.alpn(), ALPN);
+        assert_eq!(server_conn.alpn(), ALPN);
+        let send = async {
+            let mut tx = client_conn.open_uni().await.unwrap();
+            tx.write_all(b"tuned endpoint").await.unwrap();
+            tx.finish().unwrap();
+            tx.stopped().await.unwrap();
+        };
+        let receive = async {
+            let mut rx = server_conn.accept_uni().await.unwrap();
+            assert_eq!(rx.read_to_end(64).await.unwrap(), b"tuned endpoint");
+        };
+        tokio::join!(send, receive);
+        // RPC retains its independent ALPN and default builder path.
+        let rpc = super::super::endpoint(&key.0, Role::Desktop, &local(None))
+            .await
+            .unwrap();
+        assert!(client.endpoint.connect(rpc.addr(), ALPN).await.is_err());
+        tokio::join!(client.close(), server.close(), rpc.close());
+    }
+
+    #[tokio::test]
+    #[ignore = "explicit public community relay opt-in smoke test; may contact discovery/relay services"]
+    async fn relay_only_has_no_ip_sockets_without_connecting_or_sending() {
+        let key =
+            PairKey::new("org.example.relay-test", &URL_SAFE_NO_PAD.encode([92; 32])).unwrap();
+        let endpoint = StreamEndpoint::listen(&key, RemoteConfig::RelayOnly)
+            .await
+            .unwrap();
+        assert!(endpoint.bound_sockets().is_empty());
+        endpoint.close().await;
     }
     #[tokio::test]
     async fn independent_streams_reject_cross_app_and_survive_other_close() {

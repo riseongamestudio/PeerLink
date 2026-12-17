@@ -50,6 +50,9 @@ pub enum RemoteConfig {
     #[default]
     Disabled,
     Community,
+    /// Explicit opt-in to community relays and discovery, with IP transports disabled.
+    /// Useful when a caller must verify a relay path independently of LAN/overlay routes.
+    RelayOnly,
     SelfHosted {
         relays: Vec<String>,
     },
@@ -152,9 +155,20 @@ async fn bind_protocol(
     config: &RemoteConfig,
     protocol: &[u8],
 ) -> Result<Endpoint> {
+    bind_protocol_with_transport(shared, role, config, protocol, None).await
+}
+
+async fn bind_protocol_with_transport(
+    shared: &[u8; 32],
+    role: Role,
+    config: &RemoteConfig,
+    protocol: &[u8],
+    transport: Option<iroh::endpoint::QuicTransportConfig>,
+) -> Result<Endpoint> {
     let builder = match config {
         RemoteConfig::Disabled => return Err("Kết nối từ xa chưa được bật".into()),
         RemoteConfig::Community => Endpoint::builder(presets::N0),
+        RemoteConfig::RelayOnly => Endpoint::builder(presets::N0).clear_ip_transports(),
         RemoteConfig::SelfHosted { relays } => {
             if relays.is_empty() {
                 return Err("Cần ít nhất một relay HTTPS".into());
@@ -193,6 +207,10 @@ async fn bind_protocol(
                 .clear_ip_transports()
                 .relay_mode(RelayMode::Custom(RelayMap::from_iter([relay])))
         }
+    };
+    let builder = match transport {
+        Some(transport) => builder.transport_config(transport),
+        None => builder,
     };
     builder
         .secret_key(identity(shared, role))

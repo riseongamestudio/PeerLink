@@ -247,6 +247,26 @@ identifies the network operator. `OtherIp` is not proof of an independent
 WAN path. A VPN can carry direct IP traffic, and the route can change
 between snapshots. Never resend a request to obtain a missing sample.
 
+## Explicit stream transport tuning
+
+`RemoteConfig::RelayOnly` opts into the same public community relay/discovery
+services as `Community` but disables IP transports. It is never the default.
+This does not promise public-relay capacity or prove performance across ISPs.
+
+`StreamEndpoint::listen_with_transport` and `dialer_with_transport` accept an
+Iroh `QuicTransportConfig` for that endpoint only. Existing stream constructors
+and RPC keep their previous defaults. Callers can, for example, enable QUIC
+keepalive and a small send window for a congested relay without closing all
+multiplexed streams merely because an application-level pong was queued behind
+bulk data. Authentication, role-separated identities and stream ALPN remain
+unchanged. The application still owns route verification and SSH host-key checks.
+
+The normal test suite uses loopback only. The ignored
+`relay_only_has_no_ip_sockets_without_connecting_or_sending` smoke test explicitly
+opts into public community discovery/relays; building its endpoint may contact
+those services even though it opens no application connection. Run it only with
+that separate permission.
+
 ## License
 
 [MIT](LICENSE). Dependencies retain their respective licenses.
