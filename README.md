@@ -1,6 +1,6 @@
 # PeerLink transport
 
-Shared by Cockdex and ABook. Preview JSON RPC and authenticated binary streams. No built-in media protocol, SSH adapter, account backend or WAN guarantees yet. Each app owns its own pairing secrets.
+Shared by Cockdex and ABook. Preview JSON RPC and authenticated binary streams. No built-in media protocol, SSH adapter or WAN guarantees yet. The optional [tsnet provider](providers/tsnet/README.md) is a separate Go module for explicit account sign-in. The default remote path needs no account. Each app owns its own pairing secrets.
 
 An isolated native Rust transport crate using official **iroh 1.7.0**, pinned in
 Cargo.toml, with Rust MSRV **1.91**. Windows tests used stable 1.98.1. Importing
