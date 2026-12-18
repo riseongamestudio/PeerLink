@@ -1,8 +1,6 @@
 //! Opt-in binary sessions. The application owns framing, access checks, range
 //! validation and durable revocation. No requests are retried by this module.
-use super::{
-    AUTH, IO_TIMEOUT, PairKey, RemoteConfig, Result, Role, bind_protocol, identity, peer_address,
-};
+use super::{AUTH, IO_TIMEOUT, PairKey, RemoteConfig, Result, Role, identity, peer_address};
 use iroh::{Endpoint, EndpointId, endpoint::Connection};
 use std::net::SocketAddr;
 use tokio::time::timeout;
