@@ -49,6 +49,9 @@ pub unsafe fn install_android_jni_context(
 pub enum RemoteConfig {
     #[default]
     Disabled,
+    /// Automatically choose an authenticated direct path or community relay
+    /// using the stable paired identity. No LAN address is persisted.
+    Auto,
     Community,
     SelfHosted {
         relays: Vec<String>,
@@ -154,7 +157,7 @@ async fn bind_protocol(
 ) -> Result<Endpoint> {
     let builder = match config {
         RemoteConfig::Disabled => return Err("Kết nối từ xa chưa được bật".into()),
-        RemoteConfig::Community => Endpoint::builder(presets::N0),
+        RemoteConfig::Auto | RemoteConfig::Community => Endpoint::builder(presets::N0),
         RemoteConfig::SelfHosted { relays } => {
             if relays.is_empty() {
                 return Err("Cần ít nhất một relay HTTPS".into());
@@ -207,6 +210,7 @@ fn peer_address(expected: EndpointId, config: &RemoteConfig) -> EndpointAddr {
             desktop: Some(addr),
             ..
         } => EndpointAddr::new(expected).with_ip_addr(*addr),
+        RemoteConfig::Direct { desktop: None, .. } => EndpointAddr::new(expected),
         RemoteConfig::SelfHosted { relays } => relays
             .iter()
             .filter_map(|s| s.parse().ok())
@@ -217,7 +221,9 @@ fn peer_address(expected: EndpointId, config: &RemoteConfig) -> EndpointAddr {
         RemoteConfig::LocalRelayOnly { url } => {
             EndpointAddr::new(expected).with_relay_url(url.parse().unwrap())
         }
-        _ => EndpointAddr::new(expected),
+        RemoteConfig::Auto | RemoteConfig::Community | RemoteConfig::Disabled => {
+            EndpointAddr::new(expected)
+        }
     }
 }
 
