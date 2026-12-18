@@ -98,6 +98,36 @@ impl StreamEndpoint {
             .map_err(|_| "Connection failed")?;
         self.check(conn)
     }
+    /// Connect using the paired identity and retry only while the peer has
+    /// not published an address yet. This never retries an established stream
+    /// or application request.
+    pub async fn connect_with_discovery(&self) -> Result<(Connection, usize)> {
+        use iroh::endpoint::{ConnectError, ConnectWithOptsError};
+        use tokio::time::{Duration, sleep};
+        if self.listener {
+            return Err("Not a dialer".into());
+        }
+        let addr = peer_address(self.expected, &self.config);
+        timeout(IO_TIMEOUT, async {
+            let delays_ms = [500, 1000, 2000, 4000, 8000];
+            let mut retries = 0;
+            loop {
+                match self.endpoint.connect(addr.clone(), ALPN).await {
+                    Ok(conn) => return self.check(conn).map(|conn| (conn, retries)),
+                    Err(ConnectError::Connect {
+                        source: ConnectWithOptsError::NoAddress { .. },
+                        ..
+                    }) if retries < delays_ms.len() => {
+                        sleep(Duration::from_millis(delays_ms[retries])).await;
+                        retries += 1;
+                    }
+                    Err(_) => return Err("Connection failed".into()),
+                }
+            }
+        })
+        .await
+        .map_err(|_| "Connection timeout")?
+    }
     pub async fn network_change(&self) {
         self.endpoint.network_change().await;
     }
