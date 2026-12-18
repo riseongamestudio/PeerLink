@@ -157,6 +157,16 @@ async fn bind_protocol(
     config: &RemoteConfig,
     protocol: &[u8],
 ) -> Result<Endpoint> {
+    bind_protocol_with_transport(shared, role, config, protocol, None).await
+}
+
+pub(crate) async fn bind_protocol_with_transport(
+    shared: &[u8; 32],
+    role: Role,
+    config: &RemoteConfig,
+    protocol: &[u8],
+    transport: Option<iroh::endpoint::QuicTransportConfig>,
+) -> Result<Endpoint> {
     let builder = match config {
         RemoteConfig::Disabled => return Err("Kết nối từ xa chưa được bật".into()),
         RemoteConfig::Auto | RemoteConfig::Community => Endpoint::builder(presets::N0),
@@ -206,6 +216,11 @@ async fn bind_protocol(
                 .clear_ip_transports()
                 .relay_mode(RelayMode::Custom(RelayMap::from_iter([relay])))
         }
+    };
+    let builder = if let Some(transport) = transport {
+        builder.transport_config(transport)
+    } else {
+        builder
     };
     builder
         .secret_key(identity(shared, role))

@@ -22,10 +22,32 @@ impl StreamEndpoint {
     pub async fn listen(key: &PairKey, config: RemoteConfig) -> Result<Self> {
         Self::bind(key, config, true).await
     }
+    pub async fn listen_with_transport(
+        key: &PairKey,
+        config: RemoteConfig,
+        transport: iroh::endpoint::QuicTransportConfig,
+    ) -> Result<Self> {
+        Self::bind_with_transport(key, config, true, Some(transport)).await
+    }
     pub async fn dialer(key: &PairKey, config: RemoteConfig) -> Result<Self> {
         Self::bind(key, config, false).await
     }
+    pub async fn dialer_with_transport(
+        key: &PairKey,
+        config: RemoteConfig,
+        transport: iroh::endpoint::QuicTransportConfig,
+    ) -> Result<Self> {
+        Self::bind_with_transport(key, config, false, Some(transport)).await
+    }
     async fn bind(key: &PairKey, config: RemoteConfig, listener: bool) -> Result<Self> {
+        Self::bind_with_transport(key, config, listener, None).await
+    }
+    async fn bind_with_transport(
+        key: &PairKey,
+        config: RemoteConfig,
+        listener: bool,
+        transport: Option<iroh::endpoint::QuicTransportConfig>,
+    ) -> Result<Self> {
         let material = blake3::derive_key("PeerLink stream v1 pairing", &key.0);
         let (local, remote) = if listener {
             (Role::Desktop, Role::Phone)
@@ -35,7 +57,8 @@ impl StreamEndpoint {
         if !listener && matches!(config, RemoteConfig::Direct { desktop: None, .. }) {
             return Err("Direct dialer requires a peer address".into());
         }
-        let endpoint = bind_protocol(&material, local, &config, ALPN).await?;
+        let endpoint =
+            super::bind_protocol_with_transport(&material, local, &config, ALPN, transport).await?;
         Ok(Self {
             endpoint,
             expected: identity(&material, remote).public(),
