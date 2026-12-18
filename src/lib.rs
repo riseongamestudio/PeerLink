@@ -53,6 +53,8 @@ pub enum RemoteConfig {
     /// using the stable paired identity. No LAN address is persisted.
     Auto,
     Community,
+    /// Community relay only, with direct IP transports disabled.
+    RelayOnly,
     SelfHosted {
         relays: Vec<String>,
     },
@@ -158,6 +160,14 @@ async fn bind_protocol(
     let builder = match config {
         RemoteConfig::Disabled => return Err("Kết nối từ xa chưa được bật".into()),
         RemoteConfig::Auto | RemoteConfig::Community => Endpoint::builder(presets::N0),
+        RemoteConfig::RelayOnly => Endpoint::builder(presets::N0)
+            .clear_ip_transports()
+            .transport_config(
+                iroh::endpoint::QuicTransportConfig::builder()
+                    .send_window(131072)
+                    .keep_alive_interval(std::time::Duration::from_secs(3))
+                    .build(),
+            ),
         RemoteConfig::SelfHosted { relays } => {
             if relays.is_empty() {
                 return Err("Cần ít nhất một relay HTTPS".into());
@@ -221,9 +231,10 @@ fn peer_address(expected: EndpointId, config: &RemoteConfig) -> EndpointAddr {
         RemoteConfig::LocalRelayOnly { url } => {
             EndpointAddr::new(expected).with_relay_url(url.parse().unwrap())
         }
-        RemoteConfig::Auto | RemoteConfig::Community | RemoteConfig::Disabled => {
-            EndpointAddr::new(expected)
-        }
+        RemoteConfig::Auto
+        | RemoteConfig::Community
+        | RemoteConfig::RelayOnly
+        | RemoteConfig::Disabled => EndpointAddr::new(expected),
     }
 }
 
