@@ -119,8 +119,14 @@ not revoke these identities. Do not log pairing codes, request bodies or secrets
 
 ## Community and self-hosted connectivity
 
+`RemoteConfig::Auto` is the address-free mode for SSH, ADB, ABook and Cockdex.
+It uses the stable paired identity and lets Iroh choose an authenticated direct
+path or the official N0 public relay after a network change. No LAN hint is
+persisted. This is the mode wrappers must use when a device should reconnect
+after changing Wi-Fi, mobile data or ISP.
+
 `RemoteHost::start()` and top-level `request()` explicitly select
-`RemoteConfig::Community`. This enables Iroh's official N0 public relay and DNS/
+`RemoteConfig::Community` for backward compatibility. This enables Iroh's official N0 public relay and DNS/
 pkarr address discovery preset. Peers derive each other's stable identity and
 discovery locates their current relay/path across changing networks. Relays
 forward encrypted traffic; public discovery/relay operators still learn network
